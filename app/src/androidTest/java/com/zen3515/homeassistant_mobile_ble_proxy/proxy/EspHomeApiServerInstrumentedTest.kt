@@ -149,9 +149,59 @@ class EspHomeApiServerInstrumentedTest {
         }
     }
 
+    @Test
+    fun batteryLevelIsListedAndSentWhenItChanges() = withRunningServer { server, port, _ ->
+        Socket("127.0.0.1", port).use { socket ->
+            socket.soTimeout = 3000
+            socket.exchange(1, 2)
+            val sensor = socket.exchange(11, 16)
+            val key = sensor.readField(21) { readFixed32() }
+            assertEquals("Battery", sensor.readField(26) { readString() })
+            assertEquals("%", sensor.readField(50) { readString() })
+            assertEquals("battery", sensor.readField(74) { readString() })
+            assertEquals(19, checkNotNull(EspHomeFrameCodec.readFrame(socket.getInputStream())).typeId)
+
+            // Android has not reported a level yet.
+            assertEquals(true, socket.exchange(20, 25).readField(24) { readBool() })
+
+            server.onBatteryLevelChanged(61)
+            val state = checkNotNull(EspHomeFrameCodec.readFrame(socket.getInputStream()))
+            assertEquals(25, state.typeId)
+            assertEquals(key, state.payload.readField(13) { readFixed32() })
+            assertEquals(61f, state.payload.readField(21) { readFloat() })
+
+            // Android repeats the broadcast for voltage and temperature. Only a new level is sent.
+            server.onBatteryLevelChanged(61)
+            socket.exchange(7, 8)
+        }
+    }
+
+    @Test
+    fun batteryLevelIsSentOnlyToClientsThatSubscribedToStates() = withRunningServer { server, port, _ ->
+        server.onBatteryLevelChanged(80)
+        Socket("127.0.0.1", port).use { subscriber ->
+            subscriber.soTimeout = 3000
+            subscriber.exchange(1, 2)
+            assertEquals(80f, subscriber.exchange(20, 25).readField(21) { readFloat() })
+            Socket("127.0.0.1", port).use { other ->
+                other.soTimeout = 3000
+                other.exchange(1, 2)
+                server.onBatteryLevelChanged(79)
+                val state = checkNotNull(EspHomeFrameCodec.readFrame(subscriber.getInputStream()))
+                assertEquals(79f, state.payload.readField(21) { readFloat() })
+                other.exchange(7, 8)
+            }
+        }
+    }
+
     private fun withServer(
         context: Context = InstrumentationRegistry.getInstrumentation().targetContext,
         test: (Int, String) -> Unit,
+    ) = withRunningServer(context) { _, port, mac -> test(port, mac) }
+
+    private fun withRunningServer(
+        context: Context = InstrumentationRegistry.getInstrumentation().targetContext,
+        test: (EspHomeApiServer, Int, String) -> Unit,
     ) {
         val scanner = BluetoothScanEngine(context, emptyList(), {}, {}, onError = { error(it) })
         val mac = "AA:BB:CC:DD:EE:FF"
@@ -159,7 +209,7 @@ class EspHomeApiServerInstrumentedTest {
             context, ProxySettings(apiPort = 0), mac, scanner, onError = { error(it) },
         )
         try {
-            test(server.start(), mac)
+            test(server, server.start(), mac)
         } finally {
             server.stop()
             scanner.shutdown()

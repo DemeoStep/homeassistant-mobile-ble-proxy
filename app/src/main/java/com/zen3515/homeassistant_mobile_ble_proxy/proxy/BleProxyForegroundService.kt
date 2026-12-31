@@ -64,6 +64,7 @@ class BleProxyForegroundService : Service() {
     private var startupJob: Job? = null
     private var screenReceiver: BroadcastReceiver? = null
     private var bluetoothReceiver: BroadcastReceiver? = null
+    private var batteryReceiver: BroadcastReceiver? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -303,6 +304,7 @@ class BleProxyForegroundService : Service() {
             )
             apiServer = server
             registerBluetoothReceiver()
+            registerBatteryReceiver()
             val port = server.start()
             CrashDiagnostics.recordLifecycle("service startup server-bound startId=$startId")
             listeningPort = port
@@ -360,6 +362,8 @@ class BleProxyForegroundService : Service() {
         apiServer = null
         bluetoothReceiver?.let { runCatching { unregisterReceiver(it) } }
         bluetoothReceiver = null
+        batteryReceiver?.let { runCatching { unregisterReceiver(it) } }
+        batteryReceiver = null
         runCatching { server?.stop() }.onFailure { error ->
             logRuntime("API server teardown failed: ${error.message ?: error.javaClass.simpleName}")
         }
@@ -514,6 +518,22 @@ class BleProxyForegroundService : Service() {
         } catch (error: RuntimeException) {
             logRuntime("Bluetooth state listener unavailable, using scanner watchdog: ${error.message}")
         }
+    }
+
+    private fun registerBatteryReceiver() {
+        if (batteryReceiver != null) return
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: android.content.Context?, intent: Intent?) {
+                if (batteryReceiver !== this || intent?.action != Intent.ACTION_BATTERY_CHANGED) return
+                apiServer?.onBatteryLevelChanged(batteryPercent(intent))
+            }
+        }
+        batteryReceiver = receiver
+        // The broadcast is sticky, so registering also returns the current level.
+        val current = ContextCompat.registerReceiver(
+            this, receiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED), ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+        if (current != null) apiServer?.onBatteryLevelChanged(batteryPercent(current))
     }
 
     private fun registerScreenReceiver() {

@@ -106,6 +106,8 @@ class EspHomeApiServer(
     @Volatile
     private var scannerState: RuntimeScannerState = RuntimeScannerState.IDLE
     @Volatile
+    private var batteryLevel: Int? = null
+    @Volatile
     private var forwardedAdvertisements: Long = 0
     @Volatile
     private var receivedAdvertisements: Long = 0
@@ -224,6 +226,13 @@ class EspHomeApiServer(
             scannerEngine.onBluetoothDisabled()
             gattManager.onBluetoothDisabled()
         }
+    }
+
+    /** Android also repeats the battery broadcast for voltage and temperature. Only a new level is sent. */
+    internal fun onBatteryLevelChanged(level: Int?) {
+        if (closed.get() || batteryLevel == level) return
+        batteryLevel = level
+        scope.launch { broadcastBatteryLevel() }
     }
 
     fun publishAdvertisement(advertisement: RawAdvertisement) {
@@ -619,6 +628,16 @@ class EspHomeApiServer(
                 if (!EspHomeProtoCodec.canParse(frame.payload)) {
                     return false
                 }
+                session.send(
+                    EspHomeMessageType.LIST_ENTITIES_SENSOR_RESPONSE,
+                    EspHomeProtoCodec.encodeListEntitiesSensorResponse(
+                        objectId = BATTERY_OBJECT_ID,
+                        key = BATTERY_KEY,
+                        name = "Battery",
+                        unit = "%",
+                        deviceClass = "battery",
+                    ),
+                )
                 if (bleAdvFeatureGate.exposesEntitiesAndServices) {
                     session.send(
                         EspHomeMessageType.LIST_ENTITIES_TEXT_SENSOR_RESPONSE,
@@ -653,6 +672,8 @@ class EspHomeApiServer(
                         EspHomeProtoCodec.encodeTextSensorStateResponse(ADAPTER_NAME_KEY, settings.nodeName),
                     )
                 }
+                session.subscribedStates = true
+                sendBatteryLevel(session)
                 true
             }
 
@@ -1055,6 +1076,23 @@ class EspHomeApiServer(
         session.send(EspHomeMessageType.BLUETOOTH_SCANNER_STATE_RESPONSE, buildScannerStateResponse())
     }
 
+    private fun broadcastBatteryLevel() {
+        val subscribers = synchronized(clientsLock) { clients.filter { it.subscribedStates } }
+        for (session in subscribers) {
+            // As with the scanner state, read the level in send order so the last one sent is current.
+            synchronized(session.writer) {
+                sendToSession(session, EspHomeMessageType.SENSOR_STATE_RESPONSE, buildBatteryStateResponse())
+            }
+        }
+    }
+
+    private fun sendBatteryLevel(session: ClientSession) = synchronized(session.writer) {
+        session.send(EspHomeMessageType.SENSOR_STATE_RESPONSE, buildBatteryStateResponse())
+    }
+
+    private fun buildBatteryStateResponse(): ByteArray =
+        EspHomeProtoCodec.encodeSensorStateResponse(BATTERY_KEY, batteryLevel?.toFloat())
+
     private fun buildScannerStateResponse(): ByteArray = synchronized(scannerModes) {
         EspHomeProtoCodec.encodeScannerStateResponse(
             scannerState = scannerState,
@@ -1341,6 +1379,7 @@ class EspHomeApiServer(
         @Volatile var subscribedAdvertisements: Boolean = false,
         @Volatile var subscribedConnectionsFree: Boolean = false,
         @Volatile var subscribedHomeassistantServices: Boolean = false,
+        @Volatile var subscribedStates: Boolean = false,
     ) : Closeable {
         val writer = EspHomeFrameWriter(transport, SystemClock::elapsedRealtime)
         val keepalive = EspHomeKeepalive(SystemClock::elapsedRealtime)
@@ -1619,6 +1658,8 @@ class EspHomeApiServer(
         private const val SERVICE_SETUP_KEY = 1002
         private const val SERVICE_ADV_V0_KEY = 1003
         private const val SERVICE_ADV_V1_KEY = 1004
+        private const val BATTERY_OBJECT_ID = "battery"
+        private const val BATTERY_KEY = 1005
         private const val REPEAT_NB = 3
         private const val BLE_ADV_RAW_EVENT = "esphome.ble_adv.raw_adv"
 
@@ -1729,9 +1770,11 @@ class EspHomeApiServer(
                 EspHomeMessageType.NOISE_ENCRYPTION_SET_KEY_REQUEST -> "NOISE_ENCRYPTION_SET_KEY_REQUEST(124)"
                 EspHomeMessageType.NOISE_ENCRYPTION_SET_KEY_RESPONSE -> "NOISE_ENCRYPTION_SET_KEY_RESPONSE(125)"
                 EspHomeMessageType.LIST_ENTITIES_REQUEST -> "LIST_ENTITIES_REQUEST(11)"
+                EspHomeMessageType.LIST_ENTITIES_SENSOR_RESPONSE -> "LIST_ENTITIES_SENSOR_RESPONSE(16)"
                 EspHomeMessageType.LIST_ENTITIES_TEXT_SENSOR_RESPONSE -> "LIST_ENTITIES_TEXT_SENSOR_RESPONSE(18)"
                 EspHomeMessageType.LIST_ENTITIES_DONE_RESPONSE -> "LIST_ENTITIES_DONE_RESPONSE(19)"
                 EspHomeMessageType.SUBSCRIBE_STATES_REQUEST -> "SUBSCRIBE_STATES_REQUEST(20)"
+                EspHomeMessageType.SENSOR_STATE_RESPONSE -> "SENSOR_STATE_RESPONSE(25)"
                 EspHomeMessageType.TEXT_SENSOR_STATE_RESPONSE -> "TEXT_SENSOR_STATE_RESPONSE(27)"
                 EspHomeMessageType.SUBSCRIBE_HOMEASSISTANT_SERVICES_REQUEST -> "SUBSCRIBE_HOMEASSISTANT_SERVICES_REQUEST(34)"
                 EspHomeMessageType.HOMEASSISTANT_SERVICE_RESPONSE -> "HOMEASSISTANT_SERVICE_RESPONSE(35)"

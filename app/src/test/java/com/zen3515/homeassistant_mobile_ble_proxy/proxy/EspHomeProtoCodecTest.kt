@@ -31,6 +31,50 @@ class EspHomeProtoCodecTest {
     }
 
     @Test
+    fun `describes the battery as a diagnostic percentage sensor`() {
+        val input = CodedInputStream.newInstance(
+            EspHomeProtoCodec.encodeListEntitiesSensorResponse(
+                objectId = "battery", key = 1005, name = "Battery", unit = "%", deviceClass = "battery",
+            ),
+        )
+        // Tags from ListEntitiesSensorResponse in the ESPHome api.proto.
+        assertEquals(WireFormat.FieldType.STRING.tag(1), input.readTag())
+        assertEquals("battery", input.readString())
+        assertEquals(WireFormat.FieldType.FIXED32.tag(2), input.readTag())
+        assertEquals(1005, input.readFixed32())
+        assertEquals(WireFormat.FieldType.STRING.tag(3), input.readTag())
+        assertEquals("Battery", input.readString())
+        assertEquals(WireFormat.FieldType.STRING.tag(6), input.readTag())
+        assertEquals("%", input.readString())
+        assertEquals(WireFormat.FieldType.STRING.tag(9), input.readTag())
+        assertEquals("battery", input.readString())
+        assertEquals(WireFormat.FieldType.ENUM.tag(10), input.readTag())
+        assertEquals(1, input.readEnum()) // STATE_CLASS_MEASUREMENT
+        assertEquals(WireFormat.FieldType.ENUM.tag(13), input.readTag())
+        assertEquals(2, input.readEnum()) // ENTITY_CATEGORY_DIAGNOSTIC
+        assertTrue(input.isAtEnd)
+    }
+
+    @Test
+    fun `sends a sensor value or marks it as missing`() {
+        assertArrayEquals(
+            byteArrayOf(0x0d, 5, 0, 0, 0, 0x15, 0, 0, 0x74, 0x42), // 61.0f
+            EspHomeProtoCodec.encodeSensorStateResponse(key = 5, state = 61f),
+        )
+        // An empty battery is a reading, not a missing one.
+        assertArrayEquals(
+            byteArrayOf(0x0d, 5, 0, 0, 0, 0x15, 0, 0, 0, 0),
+            EspHomeProtoCodec.encodeSensorStateResponse(key = 5, state = 0f),
+        )
+        assertArrayEquals(
+            byteArrayOf(0x0d, 5, 0, 0, 0, 0x18, 1),
+            EspHomeProtoCodec.encodeSensorStateResponse(key = 5, state = null),
+        )
+    }
+
+    private fun WireFormat.FieldType.tag(field: Int) = (field shl 3) or wireType
+
+    @Test
     fun `device capabilities advertise only Bluetooth with the supported feature bits and proxy MAC`() {
         val mac = "AA:BB:CC:DD:EE:FF"
         // DeviceCapabilitiesResponse.bluetooth_proxy { feature_flags: 127, mac_address: ... }

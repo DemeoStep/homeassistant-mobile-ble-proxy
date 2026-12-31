@@ -20,6 +20,8 @@ If a release APK requires Android 7, you can use Android 5 or 6 with a [build fr
 3. In Home Assistant, open **Settings → Devices & services** and configure the discovered ESPHome device. To add it manually, choose **Add integration → ESPHome** and enter the phone’s IP address and port `6053`.
 4. When Home Assistant asks for the encryption key, open **Overview → Connection details → Copy encryption key** on the phone and enter it in Home Assistant. The client count in **Overview** shows when Home Assistant connects.
 
+The phone’s own charge appears on the same ESPHome device as a **Battery** sensor and updates whenever the level changes.
+
 **Using a spare phone with its screen off?** Save the devices you want to keep scanning before you lock it. Android can suspend broad discovery when the screen turns off. [Set up lock-screen scanning](docs/CONFIGURATION.md#scan-while-the-phone-is-locked).
 
 ## Inside the app

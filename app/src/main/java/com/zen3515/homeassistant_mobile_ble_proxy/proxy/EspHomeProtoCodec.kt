@@ -689,6 +689,32 @@ object EspHomeProtoCodec {
         }
     }
 
+    fun encodeListEntitiesSensorResponse(
+        objectId: String,
+        key: Int,
+        name: String,
+        unit: String,
+        deviceClass: String,
+    ): ByteArray {
+        return encode {
+            writeString(1, objectId)
+            writeFixed32(2, key)
+            writeString(3, name)
+            writeString(6, unit)
+            writeString(9, deviceClass)
+            writeEnum(10, SENSOR_STATE_CLASS_MEASUREMENT)
+            writeEnum(13, ENTITY_CATEGORY_DIAGNOSTIC)
+        }
+    }
+
+    /** A null [state] tells the client that the sensor has no reading. */
+    fun encodeSensorStateResponse(key: Int, state: Float?): ByteArray {
+        return encode {
+            writeFixed32(1, key)
+            if (state != null) writeFloat(2, state) else writeBool(3, true)
+        }
+    }
+
     fun encodeListEntitiesTextSensorResponse(objectId: String, key: Int, name: String): ByteArray {
         return encode {
             writeString(1, objectId)
@@ -760,6 +786,7 @@ object EspHomeProtoCodec {
     }
 
     private const val ENTITY_CATEGORY_DIAGNOSTIC = 2
+    private const val SENSOR_STATE_CLASS_MEASUREMENT = 1
 
     private fun CodedOutputStream.writeNestedMessage(fieldNumber: Int, payload: ByteArray) {
         writeTag(fieldNumber, WireFormat.WIRETYPE_LENGTH_DELIMITED)
